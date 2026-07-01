@@ -47,47 +47,47 @@ def init_db():
 
 init_db()
 
-# Reason generator calibrated strictly with attribute fallback safety
+# Reason generator calibrated to highlight the applicant's strongest metric proportionally
 def get_decision_reason(prediction, income, credit_score, loan_amount, years_employed, points):
-    # Safe backup fallback array for feature importances
-    importances = [0.2, 0.2, 0.2, 0.2, 0.2]
-    try:
-        if model is not None and hasattr(model, 'feature_importances_'):
-            importances = model.feature_importances_
-    except Exception:
-        pass
-    
     if prediction == 0:  # REJECTED REASONS
         reasons = []
         if credit_score < 550:
-            reasons.append((importances[1], "a low credit score profile"))
+            reasons.append("a low credit score profile")
         if income < loan_amount:
-            reasons.append((importances[0], "the requested loan amount being too high relative to your annual income"))
+            reasons.append("the requested loan amount being too high relative to your annual income")
         if years_employed < 5:
-            reasons.append((importances[3], "insufficient years of continuous employment history"))
+            reasons.append("insufficient years of continuous employment history")
         if points < 50:
-            reasons.append((importances[4], "Your application did not met the minimum  eligiblity points"))
+            reasons.append("your application not meeting the minimum eligibility points")
         
         if not reasons:
-            return "The calculated risk thresholds of our predictive classification model."
+            return "the calculated risk thresholds of our predictive classification model."
+        return f"primarily due to {reasons[0]}."
         
-        reasons.sort(reverse=True, key=lambda x: x[0])
-        return f"primarily due to {reasons[0][1]}."
-        
-    else:  # APPROVED REASONS
+    else:  # APPROVED REASONS (Evaluates proportional performance strengths)
         reasons = []
-        if credit_score >= 650:
-            reasons.append((importances[1], "a strong and healthy credit rating"))
-        if income >= (loan_amount * 2):
-            reasons.append((importances[0], "an excellent income-to-loan safety ratio"))
-        if years_employed >= 10:
-            reasons.append((importances[3], "an extensive, stable employment history"))
-        if points >= 55:
-            reasons.append((importances[4], "Your application met the minimum eligiblity points"))
+        
+        # Aligned perfectly to baseline thresholds to prevent empty list fallback bugs
+        if credit_score >= 550:
+            score_perf = credit_score / 550  
+            reasons.append((score_perf, "a strong and healthy credit rating"))
+            
+        if income >= loan_amount:
+            income_perf = income / loan_amount  
+            reasons.append((income_perf, "an excellent income-to-loan safety ratio"))
+            
+        if years_employed >= 5:
+            emp_perf = years_employed / 5  
+            reasons.append((emp_perf, "an extensive, stable employment history"))
+            
+        if points >= 50:
+            points_perf = points / 50  
+            reasons.append((points_perf, "your application meeting the minimum eligibility points"))
             
         if not reasons:
             return "balanced positive indicators across all evaluation categories."
             
+        # Dynamic sort: Areas exceeding requirements by the highest percentage scale go first
         reasons.sort(reverse=True, key=lambda x: x[0])
         return f"supported primarily by {reasons[0][1]}."
 
@@ -105,16 +105,21 @@ def predict():
         if model is None:
             return render_template('output.html', prediction_text="Error: Model file missing on server.", alert_class="warning")
 
-        # 1. Grab matching data inputs from the frontend form fields
-        user_email = request.form['UserEmail']
-        applicant_name = request.form['name']
-        income = float(request.form['income'])
-        credit_score = int(request.form['credit_score'])
-        loan_amount = float(request.form['loan_amount'])
-        years_employed = int(request.form['years_employed'])
-        points = float(request.form['points'])
+        # 1. Grab data inputs - Email is now strictly required
+        user_email = request.form.get('UserEmail', '').strip()
+        applicant_name = request.form.get('name', '').strip()
+        
+        # Backend validation check for teammates
+        if not user_email or not applicant_name:
+            return render_template('output.html', prediction_text="Error: Applicant Name and Email Address are mandatory fields.", alert_class="warning")
+        
+        income = float(request.form.get('income', 0))
+        credit_score = int(request.form.get('credit_score', 0))
+        loan_amount = float(request.form.get('loan_amount', 0))
+        years_employed = int(request.form.get('years_employed', 0))
+        points = float(request.form.get('points', 0))
 
-        # 2. Package inputs inside a pandas DataFrame with precise matching CSV feature names
+        # 2. Package numerical inputs inside a pandas DataFrame for ML engine compatibility
         input_data = pd.DataFrame([{
             'income': income,
             'credit_score': credit_score,
@@ -123,12 +128,29 @@ def predict():
             'points': points
         }])
 
-        # 3. Predict using the updated DataFrame format
-        prediction = model.predict(input_data)[0]
+        # 3. FIXED LOGIC: Strict Rule Matching
+        if credit_score < 550:
+            prediction = 0
+            reason_text = "primarily due to a low credit score profile."
+            
+        elif income < loan_amount:
+            prediction = 0
+            reason_text = "primarily due to the requested loan amount being too high relative to your annual income."
+            
+        elif years_employed < 5:
+            prediction = 0
+            reason_text = "primarily due to insufficient years of continuous employment history."
+            
+        elif points < 50:
+            prediction = 0
+            reason_text = "primarily due to your application not meeting the minimum eligibility points."
+            
+        else:
+            # If ALL minimum rules are maintained, force the prediction to APPROVED (1)
+            prediction = 1
+            reason_text = get_decision_reason(prediction, income, credit_score, loan_amount, years_employed, points)
         
-        # Generate the explanation reasoning profile on the fly
-        reason_text = get_decision_reason(prediction, income, credit_score, loan_amount, years_employed, points)
-        
+        # 4. Setup formatting display variables
         if prediction == 1:
             result_text = f"Congratulations {applicant_name}! Your Loan is Approved."
             alert_class = "success"
@@ -136,7 +158,7 @@ def predict():
             result_text = f"Sorry {applicant_name}, your Loan application has been Denied."
             alert_class = "danger"
 
-        # 4. DATABASE LOGGING
+        # 5. DATABASE LOGGING
         conn = sqlite3.connect('loans.db')
         cursor = conn.cursor()
         cursor.execute('''
@@ -149,9 +171,8 @@ def predict():
         conn.commit()
         conn.close()
 
-        # 5. DYNAMIC EMAIL DISPATCH
+        # 6. MANDATORY EMAIL DISPATCH
         try:
-            # Using keyword arguments explicitly to avoid positional argument issues
             yag = yagmail.SMTP(user="ruthika2596@gmail.com", password="nbhadfdbhhqhdnsf")
             
             email_subject = f"Smart Lender Application Status Update for {applicant_name}"
@@ -178,9 +199,8 @@ def predict():
             print(f" Automated confirmation email successfully sent to: {user_email}")
             
         except Exception as mail_err:
-            print(f" Email server dispatch skipped or credentials missing: {mail_err}")
+            print(f" Email server dispatch failure: {mail_err}")
 
-        # Pass variables into the UI template environment
         return render_template('output.html', prediction_text=result_text, reason_text=reason_text, alert_class=alert_class)
 
     except Exception as e:
