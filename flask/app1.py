@@ -1,12 +1,20 @@
-from flask import Flask, render_template, request
-import pandas as pd
+import os
+import sqlite3
 import pickle
 import numpy as np
-import sqlite3
+import pandas as pd
 import yagmail
-import os
+from flask import Flask, render_template, request
+from dotenv import load_dotenv
+
+# Load sensitive environment variables from .env file
+load_dotenv()
 
 app = Flask(__name__)
+
+# Fetch secret credentials securely from environment
+EMAIL_SENDER = os.getenv("EMAIL_USER")
+EMAIL_PASSWORD = os.getenv("DB_PASSWORD")
 
 # 1. BULLETPROOF PATH SETUP
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -173,7 +181,11 @@ def predict():
 
         # 6. MANDATORY EMAIL DISPATCH
         try:
-            yag = yagmail.SMTP(user="ruthika2596@gmail.com", password="nbhadfdbhhqhdnsf")
+            if not EMAIL_SENDER or not EMAIL_PASSWORD:
+                raise ValueError("Missing email configuration credentials in .env file.")
+
+            # Initializing yagmail securely using hidden environment variables
+            yag = yagmail.SMTP(user=EMAIL_SENDER, password=EMAIL_PASSWORD)
             
             email_subject = f"Smart Lender Application Status Update for {applicant_name}"
             email_body = f"""
